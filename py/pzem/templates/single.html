@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PZEM-016 Engine Dashboard - Single Mode</title>
+    <style>
+        body { font-family: Arial, sans-serif; background-color: #f4f6f9; margin: 0; padding: 20px; color: #333; }
+        .container { max-width: 950px; margin: 0 auto; }
+        .card { background: white; padding: 20px; border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); margin-bottom: 20px; }
+        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 20px; margin-top: 15px; }
+        
+        .meter-container { text-align: center; background: #fafafa; padding: 15px; border-radius: 6px; border: 1px solid #ddd; }
+        .meter-title { font-weight: bold; font-size: 13px; color: #666; text-transform: uppercase; }
+        .meter-value { font-size: 24px; font-weight: bold; margin: 10px 0; color: #222; }
+        .progress-bar { background-color: #e0e0e0; border-radius: 10px; height: 10px; overflow: hidden; }
+        .progress-fill { background-color: #007bff; height: 100%; width: 0%; transition: width 0.4s ease; }
+        
+        label { display: block; margin-bottom: 5px; font-weight: bold; font-size: 14px; }
+        input, button { padding: 8px 12px; margin-right: 10px; border: 1px solid #ccc; border-radius: 4px; font-size: 14px; }
+        button { background-color: #28a745; color: white; border: none; cursor: pointer; font-weight: bold; }
+        button:hover { opacity: 0.9; }
+        .btn-danger { background-color: #dc3545; }
+        .btn-warning { background-color: #ffc107; color: #333; }
+        .status-msg { margin-top: 12px; font-weight: bold; font-size: 14px; }
+        .flex-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+        .btn-back { background-color: #6c757d; text-decoration: none; color: white; padding: 8px 12px; border-radius: 4px; font-weight: bold; font-size: 14px; }
+        .btn-back:hover { opacity: 0.9; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
+        <h2>Monitoring Single PZEM-016  ( Jangan buka lebih dari 2 jika mode Auto )</h2>
+    </div>
+
+    <div class="card">
+        <h3>Kontrol Pengukuran</h3>
+        <div class="flex-actions">
+            <div>
+                <label>Target Slave ID:</label>
+                <input type="number" id="slave_id_select" value="1" min="1" max="30" style="width: 80px;">
+            </div>
+            <button onclick="fetchData()">Baca Sekali</button>
+            <button onclick="toggleAutoRead(this)" class="btn-danger" id="btn-auto">Auto Read: OFF</button>
+            <button onclick="resetEnergy()" class="btn-danger">⚡ Reset Wh (0x42)</button>
+        </div>
+        <div id="main-status" class="status-msg"></div>
+    </div>
+
+    <div class="card">
+        <h3>Live Measurements (Aktif ID: <span id="current_view_id">-</span>)</h3>
+        <div class="grid">
+            <div class="meter-container">
+                <div class="meter-title">Tegangan</div>
+                <div class="meter-value" id="val-voltage">0 V</div>
+                <div class="progress-bar"><div id="bar-voltage" class="progress-fill" style="background-color: #ffc107;"></div></div>
+            </div>
+            <div class="meter-container">
+                <div class="meter-title">Arus</div>
+                <div class="meter-value" id="val-current">0 A</div>
+                <div class="progress-bar"><div id="bar-current" class="progress-fill" style="background-color: #17a2b8;"></div></div>
+            </div>
+            <div class="meter-container">
+                <div class="meter-title">Daya Aktif</div>
+                <div class="meter-value" id="val-power">0 W</div>
+                <div class="progress-bar"><div id="bar-power" class="progress-fill" style="background-color: #28a745;"></div></div>
+            </div>
+            <div class="meter-container">
+                <div class="meter-title">Total Energi</div>
+                <div class="meter-value" id="val-energy">0 Wh</div>
+                <div class="progress-bar"><div id="bar-energy" class="progress-fill" style="width: 100%; background-color: #6c757d;"></div></div>
+            </div>
+            <div class="meter-container">
+                <div class="meter-title">Frekuensi</div>
+                <div class="meter-value" id="val-frequency">0 Hz</div>
+                <div class="progress-bar"><div id="bar-frequency" class="progress-fill" style="background-color: #9c27b0;"></div></div>
+            </div>
+            <div class="meter-container">
+                <div class="meter-title">Power Factor (PF)</div>
+                <div class="meter-value" id="val-pf">0</div>
+                <div class="progress-bar"><div id="bar-pf" class="progress-fill" style="background-color: #e91e63;"></div></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    let autoReadInterval = null;
+    const mainStatus = document.getElementById('main-status');
+
+    // OTOMATISASI ID DARI URL DASHBOARD UTAMA
+    // Mengambil ID dari segment URL terakhir (misal: /pzem/18 -> mengambil 18)
+    const urlSegments = window.location.pathname.split('/');
+    const idDariUrl = urlSegments[urlSegments.length - 1];
+    
+    // Jika path URL valid berupa angka 1-30, langsung kunci input ke ID tersebut
+    if (idDariUrl && !isNaN(idDariUrl) && idDariUrl >= 1 && idDariUrl <= 30) {
+        document.getElementById('slave_id_select').value = idDariUrl;
+        // Langsung trigger baca data & aktifkan auto-read otomatis begitu halaman terbuka
+        window.addEventListener('DOMContentLoaded', () => {
+            const btnAuto = document.getElementById('btn-auto');
+            toggleAutoRead(btnAuto);
+        });
+    }
+
+    function updateMeter(id, value, max, unit) {
+        // Deteksi jika nilai berupa tanda strip "-" dari kegagalan sensor
+        if (value === "-") {
+            document.getElementById(`val-${id}`).innerText = "-";
+            document.getElementById(`bar-${id}`).style.width = `0%`;
+            return;
+        }
+        document.getElementById(`val-${id}`).innerText = `${value} ${unit}`;
+        let percentage = (value / max) * 100;
+        if (percentage > 100) percentage = 100;
+        document.getElementById(`bar-${id}`).style.width = `${percentage}%`;
+    }
+
+function fetchData() {
+        const slaveId = document.getElementById('slave_id_select').value;
+        
+        // Memanggil API endpoint terpadu /api/pzem/<id>
+        fetch(`/api/pzem/${slaveId}`)
+            .then(response => response.json())
+            .then(res => {
+                if(res.data && res.data.status !== "Error Total" && res.data.status !== "Error Crash") {
+                    const data = res.data;
+                    document.getElementById('current_view_id').innerText = res.slave_id;
+                    
+                    updateMeter('voltage', data.voltage, 250, 'V');
+                    updateMeter('current', data.current, 10, 'A');   
+                    updateMeter('power', data.power, 2200, 'W');   
+                    updateMeter('frequency', data.frequency, 65, 'Hz'); 
+                    updateMeter('pf', data.pf, 1.0, '');                
+                    document.getElementById('val-energy').innerText = `${data.energy} Wh`;
+                    
+                    // KOREKSI FIX: Antitesis untuk menangkap data undefined
+                    if (data.status === "Warning") {
+                        mainStatus.style.color = "orange";
+                        // Jika data.pesan kosong/undefined, gunakan teks alternatif cadangan
+                        let detailPesan = data.pesan || res.pesan || "Koneksi kurang stabil (Ada Noise)";
+                        mainStatus.innerText = `Terbaca dengan Catatan: ${detailPesan}`;
+                    } else {
+                        mainStatus.innerText = "";
+                    }
+                } else {
+                    mainStatus.style.color = "red";
+                    // Tangkap pesan error dari level root json atau level data internal
+                    let pesanGagal = (res.data ? res.data.pesan : null) || res.pesan || `Gagal menarik data dari ID ${slaveId}. Periksa jaringan/ID.`;
+                    mainStatus.innerText = pesanGagal;
+                }
+            })
+            .catch(err => {
+                console.error("API error:", err);
+                mainStatus.style.color = "red";
+                mainStatus.innerText = "Error: Terjadi kegagalan komunikasi dengan API server.";
+            });
+    }
+
+    function toggleAutoRead(btn) {
+        if (autoReadInterval) {
+            clearInterval(autoReadInterval);
+            autoReadInterval = null;
+            btn.innerText = "Auto Read: OFF";
+            btn.className = "btn-danger";
+        } else {
+            fetchData();
+            autoReadInterval = setInterval(() => fetchData(), 2000);
+            btn.innerText = "Auto Read: ON (2s)";
+            btn.className = "btn-success";
+        }
+    }
+
+    function scanUnknownId() {
+        mainStatus.style.color = "orange";
+        mainStatus.innerText = "Memindai ID via Broadcast 0xF8...";
+
+        fetch('/api/scan_id') // Sesuaikan endpoint scan Anda
+            .then(response => response.json())
+            .then(res => {
+                // Handle jika format endpoint mengembalikan format lama atau baru
+                const detectedId = res.detected_id || (res.data ? res.data.id : null) || res.id;
+                if(detectedId && detectedId !== "-") {
+                    mainStatus.style.color = "green";
+                    mainStatus.innerText = `PZEM Terdeteksi! ID Aktif Alat Saat Ini: ${detectedId}`;
+                    document.getElementById('slave_id_select').value = detectedId;
+                    fetchData(); 
+                } else {
+                    mainStatus.style.color = "red";
+                    mainStatus.innerText = "Gagal scan: Modul tidak merespon.";
+                }
+            })
+            .catch(err => {
+                mainStatus.style.color = "red";
+                mainStatus.innerText = "Error mendeteksi API.";
+            });
+    }
+
+    function resetEnergy() {
+        const slaveId = document.getElementById('slave_id_select').value;
+        if(!confirm(`Reset total energi (Wh) pada ID ${slaveId}?`)) return;
+
+        mainStatus.style.color = "orange";
+        mainStatus.innerText = "Mengirim sinyal reset 0x42...";
+
+        fetch(`/api/reset_energy/${slaveId}`, { method: 'POST' })
+        .then(response => response.json())
+        .then(res => {
+            if(res.status === "success" || res.status === "Success") {
+                mainStatus.style.color = "green";
+                mainStatus.innerText = res.message || "Energi berhasil di-reset menjadi 0 Wh";
+                fetchData();
+            } else {
+                mainStatus.style.color = "red";
+                mainStatus.innerText = res.message || "Gagal mereset energi.";
+            }
+        });
+    }
+</script>
+</body>
+</html>

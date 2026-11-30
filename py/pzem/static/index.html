@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>AprilTag Webcam Detection</title>
+  <style>
+    video, canvas {
+      position: absolute;
+      top: 0; left: 0;
+      width: 640px;
+      height: 480px;
+    }
+    canvas {
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <h2>AprilTag Detection via Webcam</h2>
+  <video id="video" autoplay playsinline></video>
+  <canvas id="overlay"></canvas>
+
+  <script>
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('overlay');
+    const ctx = canvas.getContext('2d');
+
+    canvas.width = 640;
+    canvas.height = 480;
+
+    // Start webcam
+    navigator.mediaDevices.getUserMedia({ video: true })
+      .then(stream => {
+        video.srcObject = stream;
+      })
+      .catch(err => {
+        alert("Could not access webcam.");
+        console.error(err);
+      });
+
+    async function processFrame() {
+      if (!video.videoWidth || !video.videoHeight) {
+        requestAnimationFrame(processFrame);
+        return;
+      }
+
+      // Draw frame to canvas
+      ctx.drawImage(video, 0, 0, 640, 480);
+
+      // Convert canvas to blob and send to Flask API
+      canvas.toBlob(async (blob) => {
+        const formData = new FormData();
+        formData.append('image', blob, 'frame.jpg');
+
+        try {
+          const res = await fetch('http://localhost:5000/detect', {
+            method: 'POST',
+            body: formData
+          });
+
+          const data = await res.json();
+
+          // Clear previous drawings
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+          // Draw detected tags
+          if (data.tags && data.tags.length > 0) {
+            for (const tag of data.tags) {
+              drawPolygon(tag.corners[0], "#FF0000", 2);
+              drawText(`ID: ${tag.id}`, { x: tag.corners[0][0][0], y: tag.corners[0][0][1] }, "#00FF00");
+            }
+          }
+        } catch (err) {
+          console.error("Detection failed:", err);
+        }
+
+        requestAnimationFrame(processFrame);
+      }, 'image/jpeg');
+    }
+
+    video.onloadedmetadata = () => {
+      requestAnimationFrame(processFrame);
+    };
+
+    function drawPolygon(points, color = "red", lineWidth = 2) {
+      ctx.beginPath();
+      ctx.moveTo(points[0][0], points[0][1]);
+      for (let i = 1; i < points.length; i++) {
+        ctx.lineTo(points[i][0], points[i][1]);
+      }
+      ctx.closePath();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = lineWidth;
+      ctx.stroke();
+    }
+
+    function drawText(text, point, color = "white") {
+      ctx.fillStyle = color;
+      ctx.font = "18px sans-serif";
+      ctx.fillText(text, point.x, point.y - 10);
+    }
+  </script>
+</body>
+</html>

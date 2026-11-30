@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PZEM-016 Engine Dashboard</title>
+    <style>
+        body { font-family: Arial, sans-serif; background-color: #f4f6f9; margin: 0; padding: 20px; color: #333; }
+        .container { max-width: 950px; margin: 0 auto; }
+        .card { background: white; padding: 20px; border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); margin-bottom: 20px; }
+        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 20px; margin-top: 15px; }
+        
+        .meter-container { text-align: center; background: #fafafa; padding: 15px; border-radius: 6px; border: 1px solid #ddd; }
+        .meter-title { font-weight: bold; font-size: 13px; color: #666; text-transform: uppercase; }
+        .meter-value { font-size: 24px; font-weight: bold; margin: 10px 0; color: #222; }
+        .progress-bar { background-color: #e0e0e0; border-radius: 10px; height: 10px; overflow: hidden; }
+        .progress-fill { background-color: #007bff; height: 100%; width: 0%; transition: width 0.4s ease; }
+        
+        label { display: block; margin-bottom: 5px; font-weight: bold; font-size: 14px; }
+        input, button { padding: 8px 12px; margin-right: 10px; border: 1px solid #ccc; border-radius: 4px; font-size: 14px; }
+        button { background-color: #28a745; color: white; border: none; cursor: pointer; font-weight: bold; }
+        button:hover { opacity: 0.9; }
+        .btn-danger { background-color: #dc3545; }
+        .btn-warning { background-color: #ffc107; color: #333; }
+        .btn-info { background-color: #17a2b8; }
+        .status-msg { margin-top: 12px; font-weight: bold; font-size: 14px; }
+        .flex-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>Monitoring PZEM-016 Modbus (Offline Panel)</h2>
+
+    <div class="card">
+        <h3>Navigasi Modbus ID</h3>
+        <div class="flex-actions">
+            <div>
+                <label>Target Slave ID:</label>
+                <input type="number" id="slave_id_select" value="1" min="1" max="247" style="width: 80px;">
+            </div>
+            <button onclick="fetchData()">Baca Sekali</button>
+            <button onclick="toggleAutoRead(this)" class="btn-danger" id="btn-auto">Auto Read: OFF</button>
+            <button onclick="scanUnknownId()" class="btn-warning">🔍 Cari ID Aktif (FC 03)</button>
+            <button onclick="resetEnergy()" class="btn-danger">⚡ Reset Wh (0x42)</button>
+        </div>
+        <div id="main-status" class="status-msg"></div>
+    </div>
+
+    <div class="card">
+        <h3>Live Measurements (Aktif ID: <span id="current_view_id">-</span>)</h3>
+        <div class="grid">
+            <div class="meter-container">
+                <div class="meter-title">Tegangan</div>
+                <div class="meter-value" id="val-voltage">0 V</div>
+                <div class="progress-bar"><div id="bar-voltage" class="progress-fill" style="background-color: #ffc107;"></div></div>
+            </div>
+            <div class="meter-container">
+                <div class="meter-title">Arus</div>
+                <div class="meter-value" id="val-current">0 A</div>
+                <div class="progress-bar"><div id="bar-current" class="progress-fill" style="background-color: #17a2b8;"></div></div>
+            </div>
+            <div class="meter-container">
+                <div class="meter-title">Daya Aktif</div>
+                <div class="meter-value" id="val-power">0 W</div>
+                <div class="progress-bar"><div id="bar-power" class="progress-fill" style="background-color: #28a745;"></div></div>
+            </div>
+            <div class="meter-container">
+                <div class="meter-title">Total Energi</div>
+                <div class="meter-value" id="val-energy">0 Wh</div>
+                <div class="progress-bar"><div id="bar-energy" class="progress-fill" style="width: 100%; background-color: #6c757d;"></div></div>
+            </div>
+            <div class="meter-container">
+                <div class="meter-title">Frekuensi</div>
+                <div class="meter-value" id="val-frequency">0 Hz</div>
+                <div class="progress-bar"><div id="bar-frequency" class="progress-fill" style="background-color: #9c27b0;"></div></div>
+            </div>
+            <div class="meter-container">
+                <div class="meter-title">Power Factor (PF)</div>
+                <div class="meter-value" id="val-pf">0</div>
+                <div class="progress-bar"><div id="bar-pf" class="progress-fill" style="background-color: #e91e63;"></div></div>
+            </div>
+        </div>
+    </div>
+
+    <div class="card">
+        <h3>Konfigurasi Address Device</h3>
+        <p style="color: #666; font-size: 13px; margin-top:-5px;">*Gunakan fitur "Cari ID Aktif" di atas terlebih dahulu jika Anda lupa ID lama alat.</p>
+        <div class="flex-actions">
+            <div>
+                <label>ID Saat Ini:</label>
+                <input type="number" id="modbus_old_id" value="1" min="1" max="247" style="width: 80px;">
+            </div>
+            <div>
+                <label>Ubah Ke ID Baru:</label>
+                <input type="number" id="modbus_new_id" value="2" min="1" max="247" style="width: 80px;">
+            </div>
+            <button onclick="changeSlaveId()" class="btn-info">Terapkan ID Baru (0x06)</button>
+        </div>
+        <div id="config-status" class="status-msg"></div>
+    </div>
+</div>
+
+<script>
+    let autoReadInterval = null;
+    const mainStatus = document.getElementById('main-status');
+
+    function updateMeter(id, value, max, unit) {
+        document.getElementById(`val-${id}`).innerText = `${value} ${unit}`;
+        let percentage = (value / max) * 100;
+        if (percentage > 100) percentage = 100;
+        document.getElementById(`bar-${id}`).style.width = `${percentage}%`;
+    }
+
+    function fetchData() {
+        const slaveId = document.getElementById('slave_id_select').value;
+        
+        fetch(`/api/read/${slaveId}`)
+            .then(response => response.json())
+            .then(res => {
+                if(res.status === "success") {
+                    const data = res.data;
+                    document.getElementById('current_view_id').innerText = data.slave_id;
+                    
+                    updateMeter('voltage', data.voltage, 250, 'V');
+                    updateMeter('current', data.current, 10, 'A');   
+                    updateMeter('power', data.power, 2200, 'W');   
+                    updateMeter('frequency', data.frequency, 65, 'Hz'); 
+                    updateMeter('pf', data.pf, 1.0, '');               
+                    document.getElementById('val-energy').innerText = `${data.energy} Wh`;
+                    mainStatus.innerText = "";
+                } else {
+                    mainStatus.style.color = "red";
+                    mainStatus.innerText = `Gagal menarik data dari ID ${slaveId}. Periksa jaringan/ID.`;
+                }
+            })
+            .catch(err => console.error("API error:", err));
+    }
+
+    function toggleAutoRead(btn) {
+        if (autoReadInterval) {
+            clearInterval(autoReadInterval);
+            autoReadInterval = null;
+            btn.innerText = "Auto Read: OFF";
+            btn.className = "btn-danger";
+        } else {
+            fetchData();
+            autoReadInterval = setInterval(() => fetchData(), 2000);
+            btn.innerText = "Auto Read: ON (2s)";
+            btn.className = "btn-success";
+        }
+    }
+
+function scanUnknownId() {
+    const mainStatus = document.getElementById('main-status');
+    const configStatus = document.getElementById('config-status');
+    
+    mainStatus.style.color = "orange";
+    mainStatus.innerText = "Memindai ID via Broadcast 0xF8 (FC 0x03)...";
+
+    fetch('/api/scan_id')
+        .then(response => response.json())
+        .then(res => {
+            if(res.status === "success") {
+                mainStatus.style.color = "green";
+                mainStatus.innerText = `PZEM Terdeteksi! ID Aktif Alat Saat Ini: ${res.detected_id}`;
+                
+                // OTOMATISASI: Mengisi form agar user tinggal klik ubah ID
+                document.getElementById('slave_id_select').value = res.detected_id;
+                document.getElementById('modbus_old_id').value = res.detected_id;
+                
+                // Beri notifikasi di panel konfigurasi bawah
+                configStatus.style.color = "blue";
+                configStatus.innerText = `Form otomatis terisi dengan ID ${res.detected_id}. Silakan tentukan ID Baru lalu klik Terapkan.`;
+                
+                // Langsung tampilkan data meternya di layar
+                fetchData(); 
+            } else {
+                mainStatus.style.color = "red";
+                mainStatus.innerText = "Gagal scan: " + res.message;
+            }
+        })
+        .catch(err => {
+            mainStatus.style.color = "red";
+            mainStatus.innerText = "Error mendeteksi API.";
+        });
+}
+    function resetEnergy() {
+        const slaveId = document.getElementById('slave_id_select').value;
+        if(!confirm(`Reset total energi (Wh) pada ID ${slaveId}?`)) return;
+
+        mainStatus.style.color = "orange";
+        mainStatus.innerText = "Mengirim sinyal reset 0x42...";
+
+        fetch(`/api/reset_energy/${slaveId}`, { method: 'POST' })
+        .then(response => response.json())
+        .then(res => {
+            if(res.status === "success") {
+                mainStatus.style.color = "green";
+                mainStatus.innerText = res.message;
+                fetchData();
+            } else {
+                mainStatus.style.color = "red";
+                mainStatus.innerText = res.message;
+            }
+        });
+    }
+
+    function changeSlaveId() {
+        const oldId = document.getElementById('modbus_old_id').value;
+        const newId = document.getElementById('modbus_new_id').value;
+        const configStatus = document.getElementById('config-status');
+        
+        configStatus.style.color = "orange";
+        configStatus.innerText = "Menulis register 0x0002 via FC 0x06...";
+
+        fetch('/api/change_id', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ current_id: oldId, new_id: newId })
+        })
+        .then(response => response.json())
+        .then(res => {
+            if(res.status === "success") {
+                configStatus.style.color = "green";
+                configStatus.innerText = res.message;
+                document.getElementById('slave_id_select').value = newId;
+                document.getElementById('modbus_old_id').value = newId;
+            } else {
+                configStatus.style.color = "red";
+                configStatus.innerText = "Gagal: " + res.message;
+            }
+        });
+    }
+</script>
+</body>
+</html>

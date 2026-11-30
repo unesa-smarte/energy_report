@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard Pengukuran Power Meter</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/bootstrap.min.css') }}">
+    <style>
+        body { background-color: #f8f9fa; font-family: sans-serif; }
+        .header-title { font-weight: 700; color: #212529; }
+        #live-clock { font-size: 1.2rem; color: #6c757d; font-weight: 500; }
+        
+        .table th { background-color: #343a40; color: white; text-align: center; font-size: 0.9rem; }
+        .table td { text-align: center; vertical-align: middle; font-weight: 500; }
+        
+        .id-col { font-weight: bold; background-color: #e9ecef !important; width: 50px; }
+        .time-text { font-size: 0.85rem; font-weight: 600; }
+        .btn-reset { font-size: 0.75rem; padding: 2px 8px; }
+    </style>
+</head>
+<body>
+
+<div class="container-fluid py-4">
+    <div class="d-flex justify-content-between align-items-center border-bottom pb-3 mb-4">
+        <div>
+            <h1 class="header-title mb-0">Pengukuran Power Meter</h1>
+            <div id="live-clock">Memuat Waktu...</div>
+        </div>
+        <div class="badge bg-dark fs-6">Total Perangkat: 30 PZEM</div>
+    </div>
+
+    <div class="card shadow-sm">
+        <div class="card-body p-0">
+            <div class="table-responsive">
+                <table class="table table-hover table-bordered table-striped mb-0">
+                    <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>Tegangan (V)</th>
+                            <th>Arus (A)</th>
+                            <th>Daya (W)</th>
+                            <th>Energi (Wh)</th>
+                            <th>Frekuensi (Hz)</th>
+                            <th>PF</th>
+                            <th>Update Terakhir</th>
+                            <th>Aksi</th>
+                        </tr>
+                    </thead>
+                    <tbody id="pzem-table-body">
+                        </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+// =================================================================
+// 1. GENERATE BARIS TABEL ID 1 - 30 SECARA OTOMATIS
+// =================================================================
+const tableBody = document.getElementById("pzem-table-body");
+for (let i = 1; i <= 30; i++) {
+    const row = `
+        <tr>
+            <td class="id-col">${i}</td>
+            <td id="v-${i}">-</td>
+            <td id="current-${i}">-</td>
+            <td id="w-${i}">-</td>
+            <td id="wh-${i}">-</td>
+            <td id="hz-${i}">-</td>
+            <td id="pf-${i}">-</td>
+            <td id="time-${i}" class="time-text" style="color: #6c757d;">Menunggu...</td>
+            <td>
+                <button class="btn btn-sm btn-outline-danger btn-reset" onclick="resetEnergy(${i})">Reset Wh</button>
+            </td>
+        </tr>
+    `;
+    tableBody.innerHTML += row;
+}
+
+// =================================================================
+// 2. JAM DIGITAL INDONESIA AKTIF
+// =================================================================
+function updateClock() {
+    const now = new Date();
+    const options = { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' };
+    const tanggalStr = now.toLocaleDateString('id-ID', options);
+    const jamStr = now.toTimeString().split(' ')[0];
+    document.getElementById("live-clock").innerText = `${tanggalStr} | ${jamStr} WIB`;
+}
+setInterval(updateClock, 1000);
+updateClock();
+
+// =================================================================
+// 3. ENGINE POLLING PENYEDOK DATA RAM FLASK (MURNI TANPA MAPPING)
+// =================================================================
+const activeSlaveIds = Array.from({length: 30}, (_, i) => i + 1);
+let currentIdIndex = 0;
+
+async function pollNextPzem() {
+    let id = activeSlaveIds[currentIdIndex];
+    const timeElement = document.getElementById(`time-${id}`);
+
+    try {
+        const response = await fetch(`/api/pzem/${id}`);
+        const resData = await response.json();
+        
+        if (resData && resData.data) {
+            document.getElementById(`v-${id}`).innerText       = resData.data.voltage;
+            // Disesuaikan dengan key 'current' dari python agar klop
+            document.getElementById(`current-${id}`).innerText = resData.data.current;
+            document.getElementById(`w-${id}`).innerText       = resData.data.power;
+            document.getElementById(`wh-${id}`).innerText      = resData.data.energy;
+            document.getElementById(`hz-${id}`).innerText      = resData.data.frequency;
+            document.getElementById(`pf-${id}`).innerText      = resData.data.pf;
+            
+            if (resData.data.status === "Success") {
+                timeElement.innerText = `${resData.time_ago} detik lalu`;
+                timeElement.style.color = "#198754"; // Hijau Bootstrap
+            } else if (resData.data.status === "Warning") {
+                timeElement.innerText = `Noise (${resData.time_ago}s lalu)`;
+                timeElement.style.color = "#ffc107"; // Kuning Emas Noise
+            } else {
+                timeElement.innerText = `Offline`;
+                timeElement.style.color = "#dc3545"; // Merah
+            }
+        }
+    } catch (error) {
+        console.error(`Gagal Fetch ID ${id}:`, error);
+        if (timeElement) {
+            timeElement.innerText = `Error Web`;
+            timeElement.style.color = "#dc3545";
+        }
+    }
+
+    moveToNextId();
+}
+
+function moveToNextId() {
+    currentIdIndex++;
+    if (currentIdIndex >= activeSlaveIds.length) {
+        currentIdIndex = 0;
+    }
+    setTimeout(pollNextPzem, 500); 
+}
+
+// =================================================================
+// 4. FUNGSI EKSEKUSI TOMBOL RESET ENERGY
+// =================================================================
+async function resetEnergy(id) {
+    if (confirm(`Apakah Anda yakin ingin mereset data akumulasi Energi (Wh) pada PZEM ID ${id}?`)) {
+        try {
+            const response = await fetch(`/api/reset_energy/${id}`, { method: 'POST' });
+            const result = await response.json();
+            alert(result.message);
+        } catch (error) {
+            alert("Gagal terhubung ke server untuk reset.");
+        }
+    }
+}
+
+// Start Polling saat halaman siap
+document.addEventListener("DOMContentLoaded", function() {
+    pollNextPzem();
+});
+</script>
+
+</body>
+</html>

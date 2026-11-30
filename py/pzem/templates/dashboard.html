@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard Pengukuran Power Meter</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.0/css/bootstrap.min.css">
+    <style>
+        body { background-color: #f8f9fa; font-family: sans-serif; }
+        .header-title { font-weight: 700; color: #212529; }
+        #live-clock { font-size: 1.2rem; color: #6c757d; font-weight: 500; }
+        
+        /* Efek Berkedip Membaca Sensor */
+        @keyframes blink {
+            0% { opacity: 1; color: #fd7e14; font-weight: bold; }
+            50% { opacity: 0.3; color: #adb5bd; }
+            100% { opacity: 1; color: #fd7e14; font-weight: bold; }
+        }
+        .reading-sensor {
+            animation: blink 0.5s infinite;
+        }
+        
+        /* Pewarnaan Status Baris */
+        .status-success { color: #198754; font-weight: 600; }
+        .status-warning { color: #ffc107; font-weight: 600; }
+        .status-error { color: #dc3545; font-weight: 600; }
+        
+        .table th { background-color: #343a40; color: white; text-align: center; }
+        .table td { text-align: center; vertical-align: middle; }
+    </style>
+</head>
+<body>
+
+<div class="container-fluid py-4">
+    <div class="d-flex justify-content-between align-items-center border-bottom pb-3 mb-4">
+        <div>
+            <h1 class="header-title mb-0">Pengukuran Power Meter</h1>
+            <div id="live-clock">Memuat Waktu...</div>
+        </div>
+        <div class="badge bg-dark fs-6">Total Perangkat: 30 PZEM</div>
+    </div>
+
+    <div class="card shadow-sm">
+        <div class="card-body p-0">
+            <div class="table-responsive">
+                <table class="table table-hover table-striped mb-0">
+                    <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>Tegangan (V)</th>
+                            <th>Arus (A)</th>
+                            <th>Daya (W)</th>
+                            <th>Energi (Wh)</th>
+                            <th>Frekuensi (Hz)</th>
+                            <th>PF</th>
+                            <th>Update Terakhir</th>
+                            <th>Aksi</th>
+                        </tr>
+                    </thead>
+                    <tbody id="pzem-table-body">
+                        </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    // Generator 30 baris PZEM saat halaman pertama terbuka
+    const tbody = document.getElementById('pzem-table-body');
+    for (let id = 1; id <= 30; id++) {
+        const row = document.createElement('tr');
+        row.id = `pzem-row-${id}`;
+        row.innerHTML = `
+            <td><strong>ID ${id}</strong></td>
+            <td id="v-${id}">-</td>
+            <td id="a-${id}">-</td>
+            <td id="w-${id}">-</td>
+            <td id="wh-${id}">-</td>
+            <td id="hz-${id}">-</td>
+            <td id="pf-${id}">-</td>
+            <td id="time-${id}" class="text-muted">-</td>
+            <td><a href="/pzem/${id}" class="btn btn-sm btn-outline-primary" target="_blank" >Single Mode</a></td>
+        `;
+        tbody.appendChild(row);
+    }
+
+    // 1. Fungsi Jam Digital Realtime Atas
+    function updateClock() {
+        const now = new Date();
+        const opsi = { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' };
+        const tanggal = now.toLocaleDateString('id-ID', opsi);
+        const waktu = now.toTimeString().split(' ')[0]; // Ambil Jam:Menit:Detik
+        document.getElementById('live-clock').innerText = `${tanggal} | ${waktu} WIB`;
+    }
+    setInterval(updateClock, 1000);
+
+    // 3. Sistem Polling Bergantian Setiap 500ms
+    let currentPollingId = 1;
+
+    async function pollNextPzem() {
+        let id = currentPollingId;
+        
+        // Tandai elemen status update terakhir sedang berkedip membaca
+        const timeElement = document.getElementById(`time-${id}`);
+        const oldText = timeElement.innerText; // Simpan teks waktu lama untuk sementara
+        timeElement.innerText = "Membaca Sensor";
+        timeElement.className = "reading-sensor";
+
+        try {
+            const response = await fetch(`/api/pzem/${id}`);
+            const resData = await response.json();
+            
+            // Masukkan data baru ke kolom tabel jika respon valid
+            document.getElementById(`v-${id}`).innerText = resData.data.voltage;
+            document.getElementById(`a-${id}`).innerText = resData.data.current;
+            document.getElementById(`w-${id}`).innerText = resData.data.power;
+            document.getElementById(`wh-${id}`).innerText = resData.data.energy;
+            document.getElementById(`hz-${id}`).innerText = resData.data.frequency;
+            document.getElementById(`pf-${id}`).innerText = resData.data.pf;
+            
+            // Format tampilan waktu tunggu
+            timeElement.className = ""; // Hilangkan class berkedip
+            if (resData.data.last_success_time === null) {
+                timeElement.innerText = "Gagal koneksi";
+                timeElement.classList.add("status-error");
+            } else {
+                let detik = parseFloat(resData.time_ago);
+                let infoWaktu = "";
+                if (detik < 60) {
+                    infoWaktu = `${detik} detik lalu`;
+                } else if (detik < 3600) {
+                    infoWaktu = `${Math.floor(detik/60)} menit lalu`;
+                } else {
+                    infoWaktu = `${Math.floor(detik/3600)} jam lalu`;
+                }
+                
+                timeElement.innerText = infoWaktu;
+                // Beri warna teks status berdasarkan kesehatan CRC kabel
+                if (resData.data.status === "Success") timeElement.className = "status-success";
+                if (resData.data.status === "Warning") timeElement.className = "status-warning";
+            }
+
+        } catch (error) {
+            console.error(`Error polling ID ${id}:`, error);
+            timeElement.className = "status-error";
+            timeElement.innerText = "Error Timeout";
+        }
+
+        // Pindah ke ID berikutnya (Looping balik ke 1 jika sudah menyentuh 30)
+        currentPollingId = currentPollingId >= 30 ? 1 : currentPollingId + 1;
+        
+        // Picu pemanggilan berikutnya tepat dalam waktu 500 milidetik
+        setTimeout(pollNextPzem, 500);
+    }
+
+    // Jalankan sistem polling pertama kali halaman dimuat
+    updateClock();
+    pollNextPzem();
+</script>
+
+</body>
+</html>
