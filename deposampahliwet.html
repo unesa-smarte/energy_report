@@ -326,6 +326,7 @@ async function loadAllData() {
       try {
         const res = await corsfix.fetch(targetUrl);
         const json = await res.json();
+        console.log("Hasil fetch api: ", json);
 
         if (json.status === "success" && json.data && json.data.length > 0) {
           // Ambil IMEI jika belum tertangkap
