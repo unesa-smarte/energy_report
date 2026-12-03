@@ -322,13 +322,13 @@ async function loadAllData() {
       const limitPerDay = 96; 
       const targetUrl = `https://monacolisa.fulindo.co.id/api/energy?api_key=${APP_API_KEY}&device_imei=${DEVICE_IMEI}&tanggal=${dateString}&page=1&limit=${limitPerDay}`;
 
-      console.log(`Mengambil data untuk tanggal: ${dateString}`);
-      console.log(`target url: ${targetUrl}`);
+      //console.log(`Mengambil data untuk tanggal: ${dateString}`);
+      //console.log(`target url: ${targetUrl}`);
 
       try {
         const res = await corsfix.fetch(targetUrl);
         const json = await res.json();
-        console.log("Hasil fetch api: ", json);
+        //console.log("Hasil fetch api: ", json);
 
         if (json.status === "success" && json.data && json.data.length > 0) {
           // Ambil IMEI jika belum tertangkap
