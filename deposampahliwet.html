@@ -322,6 +322,7 @@ async function loadAllData() {
       const targetUrl = `https://monacolisa.fulindo.co.id/api/energy?api_key=${APP_API_KEY}&tanggal=${dateString}&page=1&limit=${limitPerDay}`;
 
       console.log(`Mengambil data untuk tanggal: ${dateString}`);
+      console.log(`target url: ${targetUrl}`);
 
       try {
         const res = await corsfix.fetch(targetUrl);
