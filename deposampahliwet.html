@@ -153,6 +153,7 @@
   <script>
     // --- KONFIGURASI API KEY (LANGSUNG DI SINI) ---
     const APP_API_KEY = "monacolisa_energy_api_2026"; 
+    const DEVICE_IMEI = "860987054243453";
    
     // ---------------------------------------------
 
@@ -319,7 +320,7 @@ async function loadAllData() {
 
       // 96 data poin per hari (interval 15 menit)
       const limitPerDay = 96; 
-      const targetUrl = `https://monacolisa.fulindo.co.id/api/energy?api_key=${APP_API_KEY}&tanggal=${dateString}&page=1&limit=${limitPerDay}`;
+      const targetUrl = `https://monacolisa.fulindo.co.id/api/energy?api_key=${APP_API_KEY}&device_imei=${DEVICE_IMEI}&tanggal=${dateString}&page=1&limit=${limitPerDay}`;
 
       console.log(`Mengambil data untuk tanggal: ${dateString}`);
       console.log(`target url: ${targetUrl}`);
